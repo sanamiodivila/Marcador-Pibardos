@@ -1,0 +1,436 @@
+<!--
+  ════════════════════════════════════════════════════════════════════
+  MARCADOR DEL GRUPO — contador de victorias sincronizado
+  ════════════════════════════════════════════════════════════════════
+
+  PARA QUE TODOS VEAN LO MISMO (configuración única, ~2 min):
+
+  1. Entrá a https://jsonbin.io y creá una cuenta gratis.
+
+  2. Una vez adentro, andá a "API KEYS" (menú izquierdo) y copiá tu
+     MASTER KEY. Es un texto largo que empieza con "$2a$..." o "$2b$...".
+
+  3. Andá a "BINS" → "CREATE A BIN". En el contenido pegá esto exacto:
+        {"members":["Santi","Sofi","Player 3","Player 4"],"categories":["Truco","FIFA","Ping pong"],"scores":{}}
+     Guardalo. Arriba vas a ver el BIN ID (un texto tipo "65f...").
+
+  4. Abajo, en la sección CONFIG, pegá tu MASTER KEY y tu BIN ID
+     entre las comillas.
+
+  5. Guardá este archivo, subilo a algún lado compartido (Google Drive,
+     o mejor: pegá el contenido en netlify.com/drop para tener un link)
+     y pasáselo a los 4. Todos abren el MISMO archivo configurado y listo:
+     ven y editan el mismo conteo.
+
+  Si dejás las claves vacías, la app igual funciona pero guarda los datos
+  solo en ese celular (sin sincronizar).
+
+  PESOS POR CATEGORÍA:
+  Cada categoría tiene un "valor" editable (el número en el encabezado).
+  Una victoria suma ese valor al total global. Ej: si Truco vale 3, cada
+  victoria al truco suma 3 puntos; si Ping pong vale 1, suma 1.
+  La tabla muestra la cantidad de VICTORIAS; el ranking y los totales
+  muestran los PUNTOS (victorias × valor).
+  ════════════════════════════════════════════════════════════════════
+-->
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>Marcador del Grupo</title>
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@500;600;700;800&display=swap" rel="stylesheet" />
+<style>
+  /* ── CONFIG ──────────────────────────────────────────────────────
+     Pegá tus claves de JSONBin acá entre las comillas.
+     Si las dejás vacías, guarda solo en este dispositivo. */
+  /* (la config real va en el <script> de abajo, buscá CONFIG) */
+
+  :root {
+    --felt: #10241B;
+    --feltDeep: #0A1812;
+    --brass: #C9A24B;
+    --brassDim: #8C7233;
+    --ivory: #F2ECDB;
+    --ivoryDim: #B9B19C;
+    --line: #1F3A2C;
+    --win: #2E7D52;
+    --lose: #7A3B3B;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: radial-gradient(120% 80% at 50% 0%, var(--felt) 0%, var(--feltDeep) 100%);
+    color: var(--ivory);
+    font-family: 'Libre Franklin', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    padding: 22px 14px 36px;
+    font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; }
+  button { font-family: inherit; cursor: pointer; }
+  button:active { transform: scale(0.92); }
+  button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+  input:focus { border-color: var(--brass) !important; }
+
+  /* Header */
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+  .head-left { display: flex; align-items: center; gap: 11px; }
+  .trophy { font-size: 26px; line-height: 1; }
+  h1 { margin: 0; font-size: 23px; font-weight: 800; letter-spacing: 0.04em; line-height: 1; }
+  .subtitle { margin: 5px 0 0; font-size: 12px; color: var(--ivoryDim); font-weight: 500; }
+  .save-pill {
+    font-size: 11px; font-weight: 700; color: var(--feltDeep); background: var(--brass);
+    padding: 3px 9px; border-radius: 20px; opacity: 0; transition: opacity 0.3s; letter-spacing: 0.03em; white-space: nowrap;
+  }
+  .save-pill.show { opacity: 1; }
+  .save-pill.err { background: var(--lose); color: var(--ivory); }
+
+  /* Ranking */
+  .rank {
+    background: rgba(0,0,0,0.22); border: 1px solid var(--line); border-radius: 14px;
+    padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; margin-bottom: 18px;
+  }
+  .rank-row { display: flex; align-items: center; gap: 11px; }
+  .rank-pos { width: 16px; font-size: 13px; font-weight: 800; color: var(--brassDim); text-align: center; flex-shrink: 0; }
+  .rank-name { width: 104px; font-size: 14px; font-weight: 600; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rank-track { flex: 1; height: 8px; background: rgba(255,255,255,0.06); border-radius: 6px; overflow: hidden; }
+  .rank-fill { height: 100%; border-radius: 6px; transition: width 0.4s ease; }
+  .rank-total { width: 30px; text-align: right; font-size: 16px; font-weight: 800; flex-shrink: 0; }
+
+  /* Tabla */
+  .table-scroll { overflow-x: auto; border-radius: 14px; margin-bottom: 22px; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; min-width: 460px; }
+  th {
+    background: rgba(0,0,0,0.3); color: var(--ivoryDim); font-size: 11px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em; padding: 12px 10px;
+    border-bottom: 1px solid var(--line); white-space: nowrap;
+  }
+  th.corner { text-align: left; border-top-left-radius: 14px; position: sticky; left: 0; z-index: 2; background: #0c1c14; }
+  th.total-col { color: var(--brass); border-top-right-radius: 14px; }
+  td { border-bottom: 1px solid var(--line); }
+  .td-name {
+    background: rgba(0,0,0,0.18); font-weight: 600; font-size: 14px; padding: 9px 12px;
+    white-space: nowrap; position: sticky; left: 0; z-index: 1;
+  }
+  .td-name .name-inner { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .td-cell { padding: 6px 8px; text-align: center; }
+  .cell-inner { display: inline-flex; align-items: center; gap: 6px; }
+  .cell-value { min-width: 22px; font-size: 17px; font-weight: 800; text-align: center; }
+  .step {
+    width: 30px; height: 30px; border-radius: 7px; border: none; display: inline-flex;
+    align-items: center; justify-content: center; color: var(--ivory); font-size: 18px; line-height: 1;
+  }
+  .plus { background: var(--win); }
+  .minus { background: rgba(255,255,255,0.08); }
+  .step:disabled { opacity: 0.35; }
+  .td-row-total { text-align: center; font-size: 18px; font-weight: 800; color: var(--brass); background: rgba(201,162,75,0.06); }
+  .td-foot-label {
+    padding: 11px 12px; font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.05em; color: var(--ivoryDim); position: sticky; left: 0; background: var(--feltDeep);
+  }
+  .td-foot-value { text-align: center; font-size: 15px; font-weight: 700; color: var(--ivoryDim); padding: 11px 8px; }
+  .td-grand { text-align: center; font-size: 16px; font-weight: 800; color: var(--brass); }
+
+  .remove-tiny {
+    background: transparent; border: none; color: var(--ivoryDim); padding: 2px 4px;
+    opacity: 0.5; font-size: 14px; line-height: 1; transition: opacity 0.15s, color 0.15s;
+  }
+  .remove-tiny:hover { opacity: 1; color: var(--lose); }
+
+  /* Peso por categoría */
+  .th-cat { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .th-cat-top { display: flex; align-items: center; gap: 4px; }
+  .weight-wrap {
+    display: inline-flex; align-items: center; gap: 2px;
+    background: rgba(201,162,75,0.1); border: 1px solid var(--brassDim);
+    border-radius: 6px; padding: 2px 5px;
+  }
+  .weight-x { color: var(--brass); font-size: 12px; font-weight: 800; }
+  .weight-input {
+    width: 30px; background: transparent; border: none; color: var(--brass);
+    font-size: 13px; font-weight: 800; font-family: inherit; text-align: center;
+    outline: none; padding: 0; -moz-appearance: textfield;
+  }
+  .weight-input::-webkit-outer-spin-button,
+  .weight-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+  /* Admin */
+  .admin { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 13px; }
+  .card { background: rgba(0,0,0,0.2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 15px; }
+  .card-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 11px; }
+  .input-row { display: flex; gap: 8px; }
+  input {
+    flex: 1; background: rgba(255,255,255,0.05); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 11px; color: var(--ivory); font-size: 15px; outline: none; font-family: inherit; min-width: 0;
+  }
+  .add-btn { background: var(--brass); color: var(--feltDeep); border: none; border-radius: 8px; padding: 0 15px; font-size: 13px; font-weight: 700; white-space: nowrap; }
+
+  footer { text-align: center; font-size: 12px; color: var(--ivoryDim); margin-top: 24px; }
+  .config-warn {
+    text-align: center; font-size: 12px; color: var(--brass); margin-top: 14px;
+    background: rgba(201,162,75,0.08); border: 1px solid var(--brassDim); border-radius: 10px; padding: 10px 14px;
+  }
+  .loading { min-height: 70vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--ivoryDim); }
+  .spinner { width: 28px; height: 28px; border: 3px solid rgba(201,162,75,0.25); border-top-color: var(--brass); border-radius: 50%; animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <div class="loading"><div class="spinner"></div><span>Cargando marcador…</span></div>
+</div>
+
+<script>
+/* ════════════════ CONFIG ════════════════
+   Pegá acá tus claves de JSONBin (ver instrucciones arriba del archivo).
+   Si las dejás vacías, guarda solo en este dispositivo. */
+const CONFIG = {
+  MASTER_KEY: "",   // ej: "$2a$10$xxxxxxxxxxxxxxxxxxxxxx"
+  BIN_ID: ""        // ej: "65f1a2b3c4d5e6..."
+};
+/* ════════════════════════════════════════ */
+
+const LOCAL_KEY = "marcador-grupo-v1";
+const DEFAULT = {
+  members: ["Santi", "Sofi", "Player 3", "Player 4"],
+  categories: ["Truco", "FIFA", "Ping pong"],
+  weights: {},   // weights[category] = puntos por victoria (default 1)
+  scores: {}
+};
+const cloudOn = () => CONFIG.MASTER_KEY.trim() && CONFIG.BIN_ID.trim();
+
+let data = null;
+let saveTimer = null;
+
+function emptyScores(members, categories) {
+  const s = {};
+  members.forEach(m => { s[m] = {}; categories.forEach(c => s[m][c] = 0); });
+  return s;
+}
+function normalize(d) {
+  if (!d || !Array.isArray(d.members) || !Array.isArray(d.categories)) {
+    const base = { ...DEFAULT, scores: emptyScores(DEFAULT.members, DEFAULT.categories) };
+    base.weights = {};
+    DEFAULT.categories.forEach(c => base.weights[c] = 1);
+    return base;
+  }
+  d.scores = d.scores || {};
+  d.weights = d.weights || {};
+  d.members.forEach(m => {
+    d.scores[m] = d.scores[m] || {};
+    d.categories.forEach(c => { if (typeof d.scores[m][c] !== "number") d.scores[m][c] = 0; });
+  });
+  d.categories.forEach(c => {
+    if (typeof d.weights[c] !== "number" || isNaN(d.weights[c])) d.weights[c] = 1;
+  });
+  return d;
+}
+
+// ── Carga ──
+async function load() {
+  if (cloudOn()) {
+    try {
+      const r = await fetch(`https://api.jsonbin.io/v3/b/${CONFIG.BIN_ID.trim()}/latest`, {
+        headers: { "X-Master-Key": CONFIG.MASTER_KEY.trim() }
+      });
+      if (!r.ok) throw new Error("fetch");
+      const j = await r.json();
+      data = normalize(j.record);
+    } catch (e) {
+      data = normalize(JSON.parse(localStorage.getItem(LOCAL_KEY) || "null"));
+    }
+  } else {
+    data = normalize(JSON.parse(localStorage.getItem(LOCAL_KEY) || "null"));
+  }
+  render();
+}
+
+// ── Guardado ──
+function pill(text, isErr) {
+  const p = document.getElementById("savePill");
+  if (!p) return;
+  p.textContent = text;
+  p.className = "save-pill show" + (isErr ? " err" : "");
+  setTimeout(() => { p.className = "save-pill"; }, 1200);
+}
+async function save() {
+  localStorage.setItem(LOCAL_KEY, JSON.stringify(data));
+  if (!cloudOn()) { pill("Guardado"); return; }
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      const r = await fetch(`https://api.jsonbin.io/v3/b/${CONFIG.BIN_ID.trim()}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-Master-Key": CONFIG.MASTER_KEY.trim() },
+        body: JSON.stringify(data)
+      });
+      if (!r.ok) throw new Error("save");
+      pill("Sincronizado");
+    } catch (e) { pill("Sin conexión", true); }
+  }, 350);
+}
+
+// ── Acciones ──
+function changeScore(m, c, d) {
+  const cur = data.scores[m]?.[c] || 0;
+  data.scores[m][c] = Math.max(0, cur + d);
+  save(); render();
+}
+function addMember(name) {
+  name = name.trim();
+  if (!name || data.members.includes(name)) return;
+  data.members.push(name);
+  data.scores[name] = {};
+  data.categories.forEach(c => data.scores[name][c] = 0);
+  save(); render();
+}
+function removeMember(name) {
+  data.members = data.members.filter(m => m !== name);
+  delete data.scores[name];
+  save(); render();
+}
+function addCategory(cat) {
+  cat = cat.trim();
+  if (!cat || data.categories.includes(cat)) return;
+  data.categories.push(cat);
+  data.weights[cat] = 1;
+  data.members.forEach(m => { data.scores[m] = data.scores[m] || {}; data.scores[m][cat] = 0; });
+  save(); render();
+}
+function removeCategory(cat) {
+  data.categories = data.categories.filter(c => c !== cat);
+  delete data.weights[cat];
+  data.members.forEach(m => { if (data.scores[m]) delete data.scores[m][cat]; });
+  save(); render();
+}
+function setWeight(cat, val) {
+  let n = parseFloat(val);
+  if (isNaN(n) || n < 0) n = 0;
+  data.weights[cat] = n;
+  save(); render();
+}
+const weightOf = c => (typeof data.weights[c] === "number" ? data.weights[c] : 1);
+const totalFor = m => data.categories.reduce((s, c) => s + (data.scores[m]?.[c] || 0) * weightOf(c), 0);
+const totalCat = c => data.members.reduce((s, m) => s + (data.scores[m]?.[c] || 0), 0) * weightOf(c);
+const winsFor = m => data.categories.reduce((s, c) => s + (data.scores[m]?.[c] || 0), 0);
+
+// ── Render ──
+function esc(s) { return String(s).replace(/[&<>"']/g, ch => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[ch])); }
+
+function render() {
+  const grand = data.members.reduce((s, m) => s + totalFor(m), 0);
+  const ranking = data.members.map(m => ({ name: m, total: totalFor(m) })).sort((a, b) => b.total - a.total);
+  const leader = ranking[0]?.total || 0;
+
+  const rankRows = ranking.map((r, i) => {
+    const isLeader = i === 0 && r.total > 0;
+    const pct = leader > 0 ? (r.total / leader) * 100 : 0;
+    return `<div class="rank-row">
+      <span class="rank-pos">${i + 1}</span>
+      <span class="rank-name">${esc(r.name)}${isLeader ? " 👑" : ""}</span>
+      <div class="rank-track"><div class="rank-fill" style="width:${pct}%;background:${isLeader ? "var(--brass)" : "var(--win)"}"></div></div>
+      <span class="rank-total">${r.total}</span>
+    </div>`;
+  }).join("");
+
+  const headCats = data.categories.map(c => {
+    const cc = esc(c).replace(/'/g,"\\'");
+    return `<th>
+      <div class="th-cat">
+        <div class="th-cat-top"><span>${esc(c)}</span>
+          <button class="remove-tiny" onclick="removeCategory('${cc}')" title="Eliminar">✕</button></div>
+        <label class="weight-wrap" title="Puntos por victoria">
+          <span class="weight-x">×</span>
+          <input class="weight-input" type="number" min="0" step="1" inputmode="decimal"
+            value="${weightOf(c)}" onchange="setWeight('${cc}', this.value)" />
+        </label>
+      </div>
+    </th>`;
+  }).join("");
+
+  const bodyRows = data.members.map(m => {
+    const cells = data.categories.map(c => {
+      const v = data.scores[m]?.[c] || 0;
+      const mm = esc(m).replace(/'/g,"\\'"), cc = esc(c).replace(/'/g,"\\'");
+      return `<td class="td-cell"><div class="cell-inner">
+        <button class="step minus" onclick="changeScore('${mm}','${cc}',-1)" ${v === 0 ? "disabled" : ""}>−</button>
+        <span class="cell-value">${v}</span>
+        <button class="step plus" onclick="changeScore('${mm}','${cc}',1)">+</button>
+      </div></td>`;
+    }).join("");
+    return `<tr>
+      <td class="td-name"><div class="name-inner"><span>${esc(m)}</span>
+        <button class="remove-tiny" onclick="removeMember('${esc(m).replace(/'/g,"\\'")}')" title="Eliminar">✕</button></div></td>
+      ${cells}
+      <td class="td-row-total">${totalFor(m)}</td>
+    </tr>`;
+  }).join("");
+
+  const footCats = data.categories.map(c => `<td class="td-foot-value">${totalCat(c)}</td>`).join("");
+  const emptyHint = data.categories.length === 0
+    ? `<p style="text-align:center;color:var(--ivoryDim);font-size:13px;padding:16px 0 4px">No hay categorías. Agregá una abajo para empezar a contar.</p>` : "";
+
+  const configWarn = cloudOn() ? "" :
+    `<div class="config-warn">Modo local: los datos se guardan solo en este dispositivo. Para que todos vean lo mismo, configurá las claves de JSONBin (instrucciones arriba del archivo).</div>`;
+
+  document.getElementById("app").innerHTML = `
+    <header>
+      <div class="head-left">
+        <span class="trophy">🏆</span>
+        <div>
+          <h1>MARCADOR DEL GRUPO</h1>
+          <p class="subtitle">${grand} ${grand === 1 ? "punto" : "puntos"} en juego · ${cloudOn() ? "sincronizado" : "local"}</p>
+        </div>
+      </div>
+      <span class="save-pill" id="savePill">Guardado</span>
+    </header>
+
+    <div class="rank">${rankRows}</div>
+
+    <div class="table-scroll">
+      <table>
+        <thead><tr>
+          <th class="corner">Integrante</th>
+          ${headCats}
+          <th class="total-col">Puntos</th>
+        </tr></thead>
+        <tbody>
+          ${bodyRows}
+          <tr>
+            <td class="td-foot-label">Puntos x cat.</td>
+            ${footCats}
+            <td class="td-grand">${grand}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    ${emptyHint}
+
+    <div class="admin">
+      <div class="card">
+        <div class="card-head">➕ Integrantes</div>
+        <div class="input-row">
+          <input id="newMember" placeholder="Nombre" onkeydown="if(event.key==='Enter')document.getElementById('addMemberBtn').click()" />
+          <button class="add-btn" id="addMemberBtn" onclick="(function(){var i=document.getElementById('newMember');addMember(i.value);i.value='';})()">Agregar</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">🏷️ Categorías</div>
+        <div class="input-row">
+          <input id="newCat" placeholder="Ej: Metegol" onkeydown="if(event.key==='Enter')document.getElementById('addCatBtn').click()" />
+          <button class="add-btn" id="addCatBtn" onclick="(function(){var i=document.getElementById('newCat');addCategory(i.value);i.value='';})()">Agregar</button>
+        </div>
+      </div>
+    </div>
+
+    ${configWarn}
+
+    <footer>Cualquier integrante puede sumar victorias, crear o borrar categorías. ${cloudOn() ? "Los cambios se ven para todos." : ""}</footer>
+  `;
+}
+
+load();
+</script>
+</body>
+</html>
